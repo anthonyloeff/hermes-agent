@@ -665,6 +665,9 @@ def _resolve_single_delivery_target(
     room_address = parse_room_deliver_token(deliver_value)
     if room_address is not None:
         return resolve_room_target(job, room_address)
+    # Anthony-local: profile-scoped PWA inbox (cron/scheduler_pwa_delivery.py).
+    if _pwa.is_pwa_delivery_token(deliver_value):
+        return _pwa.pwa_target()
     # Must precede the generic platform:chat_id split so the profile name isn't parsed as chat_id.
     bot_chat_profile = parse_bot_chat_deliver_token(deliver_value)
     if bot_chat_profile is not None:
@@ -892,6 +895,9 @@ _ROUTING_TOKENS = frozenset({"all"})
 BOT_CHAT_PLATFORM = "bot-chat"
 # Bot Chat is the TUI/Desktop transcript, so its warning policy is display.platforms.tui.
 BOT_CHAT_POLICY_PLATFORM = "tui"
+# Targets delivered in-process without a gateway adapter (no durable gateway queue, no
+# per-platform warning gate).
+_ADAPTERLESS_PLATFORMS = frozenset({BOT_CHAT_PLATFORM, "pwa"})
 
 
 def parse_bot_chat_deliver_token(part: str) -> Optional[str]:
@@ -1837,7 +1843,7 @@ def _deliver_result(
     external_execution = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER", "")
     if (external_execution and adapters is None
             and external_execution == str(job.get("execution_id") or "")
-            and any(target["platform"] not in (BOT_CHAT_PLATFORM, ROOM_PLATFORM, _inbox.INBOX_PLATFORM) for target in targets)):
+            and any(target["platform"] not in (_ADAPTERLESS_PLATFORMS | {ROOM_PLATFORM, _inbox.INBOX_PLATFORM}) for target in targets)):
         from cron.delivery_queue import enqueue_and_wait, get_status
         _record_delivery_verification(job, [])
         error = enqueue_and_wait(external_execution, job, content, for_failure=for_failure)
@@ -1925,9 +1931,15 @@ def _deliver_result(
         # A failure notice for a platform that hides warning notifications is a suppressed
         # disposition, not a send; requested (non-failure) results are never gated.
         from gateway.warning_notifications import warning_notifications_enabled
-        if (for_failure and target["platform"] != BOT_CHAT_PLATFORM
+        if (for_failure and target["platform"] not in _ADAPTERLESS_PLATFORMS
                 and not warning_notifications_enabled(target["platform"], user_cfg)):
             suppressed_targets += 1
+            continue
+        # Loopback PWA inbox: direct HTTP POST, no gateway adapter or credentials.
+        if target["platform"] == _pwa.PWA_DELIVERY_PLATFORM:
+            pwa_error = _pwa.deliver_to_pwa(job, content)
+            if pwa_error:
+                delivery_errors.append(pwa_error)
             continue
         # Bot Chat owns admission; never concurrently resume a live owner's transcript.
         if target["platform"] == BOT_CHAT_PLATFORM:
@@ -1993,6 +2005,7 @@ from cron.scheduler_delivery_room import (
 from cron import scheduler_delivery_origin as _origin
 from cron.scheduler_delivery_media import _send_media_via_adapter
 from cron import scheduler_preflight as _preflight
+from cron import scheduler_pwa_delivery as _pwa
 from cron import scheduler_script as _script
 from cron.scheduler_delivery_standalone import (
     _queue_for_live_reconnect, _standalone_send)

@@ -370,6 +370,11 @@ def _preflight_check_delivery(job: dict) -> Optional[str]:
                 continue  # Group Chat posts write the room store directly; no adapter needed.
             if _inbox.is_inbox_token(part):
                 continue  # Filing marks the run's own session row; no adapter needed.
+            # PWA targets POST to this profile's loopback inbox: no gateway adapter/credentials.
+            # Delivery-time validation enforces config, loopback-only URL and the ingest key.
+            from cron.scheduler_pwa_delivery import is_pwa_delivery_token
+            if is_pwa_delivery_token(part):
+                continue
             for token in _delivery._expand_routing_tokens(part):
                 # A dry run of delivery: the same resolver names the install exactly when delivery would.
                 target, error = _delivery.resolve_cron_destination(job, token, from_broadcast=part.lower() in _delivery._ROUTING_TOKENS)
