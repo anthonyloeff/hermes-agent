@@ -2760,19 +2760,31 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if await sessions.get(fork_id) is not None:
             return _error_response(f"Session already exists: {fork_id}", 409, code="session_exists")
 
+        # Anthony-local privacy-projected copies (api_server_session_copy.py).
+        from gateway.platforms import api_server_session_copy as _session_copy
+        preserve_source = _coerce_request_bool(body.get("preserve_source"), default=False)
+        projection = str(body.get("projection") or "full").strip().lower()
+        if projection not in _session_copy.PROJECTIONS:
+            return _error_response("Invalid session projection", 400, code="invalid_projection")
+        copy_system_prompt = _coerce_request_bool(body.get("copy_system_prompt"), default=True)
+
         # CLI /branch semantics: create the child, then end the original as branched (child first, so
         # a failed create never leaves the source ended with no fork, #11030).
         # ``_branched_from`` is the durable branch marker (same as CLI /branch): with the child created
         # first, the timestamp fallback in _BRANCH_CHILD_SQL (child.started_at >= parent.ended_at) no
         # longer holds, and an unmarked child would vanish from default session listings.
+        # ``preserve_source`` copies leave the source open (cross-client import, not /branch).
         await sessions.create(NewSession(
             session_id=fork_id, source="api_server", model=source.get("model"),
-            system_prompt=source.get("system_prompt"), parent_session_id=source_id,
-            lineage_kind=SessionLineageKind.BRANCH))
-        await sessions.end(source_id, "branched")
-        rows = await store.aio.messages.read_transcript(source_id)
+            system_prompt=source.get("system_prompt") if copy_system_prompt else None,
+            parent_session_id=source_id, lineage_kind=SessionLineageKind.BRANCH))
+        if not preserve_source:
+            await sessions.end(source_id, "branched")
+        rows = [row.as_wire_row() for row in await store.aio.messages.read_transcript(source_id)]
+        if projection == "conversation":
+            rows = _session_copy.project_conversation(rows)
         await store.aio.messages.replace_transcript(
-            fork_id, [NewMessage.from_live(row.as_wire_row()) for row in rows], ReplaceMode.DESTRUCTIVE)
+            fork_id, [NewMessage.from_live(row) for row in rows], ReplaceMode.DESTRUCTIVE)
         title = body.get("title")
         if title is None:
             base = source.get("title") or "fork"
