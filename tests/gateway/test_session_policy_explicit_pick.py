@@ -83,7 +83,10 @@ def test_a_composite_keeps_file_when_a_server_is_named_file(tmp_path):
     assert 'file' not in _toolsets(tmp_path, cfg, ['hermes-webhook'])
 
 
-@pytest.mark.parametrize('pick', ['hermes-api-server', 'hermes-webhook'])
+# Anthony: hermes-api-server keeps clarify in this fork (the PWA answers clarify prompts), so it
+# covers every tool of ``coding`` and the reduction may name that key; only hermes-webhook still
+# shows the upstream case.
+@pytest.mark.parametrize('pick', ['hermes-webhook'])
 def test_a_wider_plugin_key_is_not_put_back_for_a_composite(tmp_path, builtin_named_plugin_keys, pick):
     # The ``coding`` key also holds web_search, but putting it back would add terminal and file tools.
     cfg = {**builtin_named_plugin_keys, 'mcp_servers': {'web': {'command': str(tmp_path / 'absent')}}}
