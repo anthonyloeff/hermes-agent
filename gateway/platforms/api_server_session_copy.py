@@ -47,13 +47,29 @@ def session_copy_text(content: Any) -> str:
 
 
 def _shown(message: Dict[str, Any]):
-    """What a display shows of one stored row, or None: a compaction carrier through Hermes's own
-    display projection (the handoff summary, inherited tool state and internal fields removed; a
-    pure handoff is None), and nothing of a row Hermes keeps off every display (any display_kind:
-    hidden scaffolding, failed turns, steer, refused content and the like)."""
+    """What a display shows of one stored row as plain conversation, or None. Follows Hermes's own
+    history projection (tui_gateway/session_history._history_to_messages): a compaction carrier goes
+    through project_compaction_message_for_display (the handoff summary, inherited tool state and
+    internal fields removed; a pure handoff is None); a mid-turn /steer keeps the user's own words
+    without the model-facing marker; ``[System: ...]`` notices stay out. Any other typed row
+    (hidden scaffolding, failed-turn boundaries, model switches, process notices, auto-continue
+    prompts, refused asks) is not a conversation turn and stays out of the copy."""
+    from agent.conversation_compression import _extract_steer_text_from_message
+    from agent.prompt_builder import STEER_DISPLAY_KIND
     from session_rules.turns import project_compaction_message_for_display
     shown = project_compaction_message_for_display(dict(message))
-    if shown is None or shown.get("display_kind"):
+    if shown is None:
+        return None
+    kind = shown.get("display_kind")
+    if kind == STEER_DISPLAY_KIND and shown.get("role") == "user":
+        steer = _extract_steer_text_from_message(shown)
+        if not steer:
+            return None
+        shown = {**shown, "content": steer}
+    elif kind:
+        return None
+    if shown.get("role") == "user" and isinstance(shown.get("content"), str) \
+            and shown["content"].lstrip().startswith("[System:"):
         return None
     return shown
 

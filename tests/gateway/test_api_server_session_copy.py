@@ -104,3 +104,33 @@ def test_projection_merges_same_role_and_keeps_alternation():
     ])
     assert [m["role"] for m in out] == ["user", "assistant"]
     assert out[0]["content"] == "a\n\nb\n[Eerdere afbeelding uit bronchat]"
+
+
+@pytest.mark.asyncio
+async def test_real_store_copy_keeps_steer_and_drops_handoffs_and_hidden_rows(setup):
+    """Codex rounds 1 and 2 on anthony/v0.23.6, through the real store and the fork route: a
+    compaction handoff and hidden scaffolding stay out; a mid-turn /steer survives as the user's
+    own words."""
+    from agent.prompt_builder import steer_user_row
+    from session_rules.turns import SUMMARY_PREFIX, _SUMMARY_END_MARKER
+    db, app = setup
+    seed_session(db, "with-steer", "telegram", title="Steer", model="test-model")
+    seed_messages(
+        db, "with-steer",
+        {"role": "user", "content": f"{SUMMARY_PREFIX}\nINTERNE_SAMENVATTING\n{_SUMMARY_END_MARKER}"},
+        {"role": "assistant", "content": "VERBORGEN_STEIGER", "display_kind": "hidden"},
+        {"role": "user", "content": "Schrijf een korte brief"},
+        {"role": "assistant", "content": "Ik begin."},
+        steer_user_row("Maak hem formeel"),
+        {"role": "assistant", "content": "Formele versie klaar."},
+    )
+    async with TestClient(TestServer(app)) as cli:
+        resp = await cli.post("/api/sessions/with-steer/fork", json={
+            "id": "steer-copy", "preserve_source": True, "projection": "conversation"})
+        assert resp.status == 201, await resp.json()
+    copied = transcript_rows(db, "steer-copy")
+    blob = json.dumps(copied, ensure_ascii=False, default=str)
+    for leaked in ("INTERNE_SAMENVATTING", "VERBORGEN_STEIGER", "OUT-OF-BAND"):
+        assert leaked not in blob, leaked
+    assert "Maak hem formeel" in blob
+    assert [m["role"] for m in copied] == ["user", "assistant", "user", "assistant"]
