@@ -46,10 +46,25 @@ def session_copy_text(content: Any) -> str:
     return text.strip()
 
 
+def _shown(message: Dict[str, Any]):
+    """What a display shows of one stored row, or None: a compaction carrier through Hermes's own
+    display projection (the handoff summary, inherited tool state and internal fields removed; a
+    pure handoff is None), and nothing of a row Hermes keeps off every display (any display_kind:
+    hidden scaffolding, failed turns, steer, refused content and the like)."""
+    from session_rules.turns import project_compaction_message_for_display
+    shown = project_compaction_message_for_display(dict(message))
+    if shown is None or shown.get("display_kind"):
+        return None
+    return shown
+
+
 def project_conversation(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Project a transcript to alternating visible user/assistant conversation."""
     projected: List[Dict[str, Any]] = []
-    for message in messages:
+    for original in messages:
+        message = _shown(original)
+        if message is None:
+            continue
         role = str(message.get("role") or "")
         if role not in {"user", "assistant"}:
             continue

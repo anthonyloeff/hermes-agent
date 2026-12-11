@@ -1011,10 +1011,16 @@ def _run_agent_sync(self, run: _RunLaunch, agent, approval_notify, *, _api_serve
         finally:
             # Clear ownership now so a later stop can't reap work this run left running.
             _api_server._clear_turn_process_ownership(agent)
+            # Parked below for the next request when the turn names a session (checkin's own rule).
+            parked = getattr(agent, "_memory_manager", None) is not None and bool(str(getattr(agent, "session_id", "") or ""))
             self._memory_sessions.checkin(agent)
             # Runs builds a fresh, uncached agent per request: release its LLM clients now or they
-            # leak for the gateway's life. Memory stays parked above; session tool state is kept.
+            # leak for the gateway's life. Session tool state is kept. release_clients also soft-
+            # releases the agent's memory manager (v0.23.6); a parked one serves the next request,
+            # so it is detached from this agent first and stays as checkin left it.
             with suppress(Exception):
+                if parked:
+                    agent._memory_manager = None
                 agent.release_clients()
             # Declared-conversation binding, same precedence gate as _run_agent.
             if run.declared_selected:

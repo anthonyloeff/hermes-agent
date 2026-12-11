@@ -1939,9 +1939,13 @@ def _deliver_result(
         if target["platform"] == _pwa.PWA_DELIVERY_PLATFORM:
             # Anthony-local: PWA cron delivery shares the profile's once-per-day greeting.
             from agent_daily_greeting import greet_pwa
-            pwa_error = _pwa.deliver_to_pwa(job, greet_pwa(content, user_cfg or None))
+            # The same fail-closed secret redaction as every other outward lane (a credential the
+            # job surfaced must not reach the PWA inbox verbatim; a failing redactor replaces it).
+            pwa_text = _redact_cron_payload(content, "PWA delivery")
+            pwa_error = _pwa.deliver_to_pwa(job, greet_pwa(pwa_text, user_cfg or None))
             if pwa_error:
                 delivery_errors.append(pwa_error)
+            reached += not pwa_error
             continue
         # Bot Chat owns admission; never concurrently resume a live owner's transcript.
         if target["platform"] == BOT_CHAT_PLATFORM:

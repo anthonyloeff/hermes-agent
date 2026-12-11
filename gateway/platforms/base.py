@@ -4192,7 +4192,10 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         self, event: MessageEvent, session_key: str, text_content: str, metadata: dict[str, Any],
         is_ephemeral_response: bool, ephemeral_ttl: int, record_delivery: Callable) -> None:
         """Normal-lane final: the ledger bracket plus the message-id owner's ephemeral delete."""
-        text_content = _daily_greeting_final(event.source, text_content)
+        # The greeting reads the routed profile's config and day claim (a no-op scope outside
+        # multiplexing); the send itself stays in the launch scope, as before.
+        with self._media_delivery_scope(event.source):
+            text_content = _daily_greeting_final(event.source, text_content)
         result, delivery_adapter = await self.send_final_ledgered(
             event, session_key, text_content, metadata,
             reply_to=_reply_anchor_for_event(event), is_ephemeral_response=is_ephemeral_response)

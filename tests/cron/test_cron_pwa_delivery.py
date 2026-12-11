@@ -133,3 +133,53 @@ def test_pwa_delivery_refuses_short_key(monkeypatch):
 def test_pwa_delivery_disabled_by_default(monkeypatch):
     monkeypatch.setattr(scheduler, "load_config", lambda: {})
     assert "disabled" in pwa.deliver_to_pwa({"id": "job"}, "melding")
+
+
+def test_pwa_delivery_redacts_secrets_like_every_other_lane(monkeypatch):
+    # Codex review of anthony/v0.23.6: the PWA lane sent the raw content past _redact_cron_payload.
+    secret = "sk-ant-api03-" + "A" * 80
+    with _Inbox() as inbox:
+        _configure(monkeypatch, inbox.url)
+        error = scheduler._deliver_result(
+            {"id": "job-r", "name": "Lekcontrole", "deliver": "pwa", "execution_id": "ex-r"},
+            f"De sleutel is {secret} en verder niets.",
+        )
+    assert error is None
+    assert secret not in inbox.received["payload"]["content"]
+    assert "verder niets" in inbox.received["payload"]["content"]
+
+
+def test_pwa_delivery_falls_closed_when_the_redactor_fails(monkeypatch):
+    import cron.scheduler_delivery as delivery
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("redactor down")
+
+    monkeypatch.setattr("agent.redact.redact_sensitive_text", broken)
+    with _Inbox() as inbox:
+        _configure(monkeypatch, inbox.url)
+        scheduler._deliver_result(
+            {"id": "job-f", "name": "Lekcontrole", "deliver": "pwa", "execution_id": "ex-f"},
+            "Geheim-achtige tekst die niet gescand kon worden.",
+        )
+    assert "Geheim-achtige tekst" not in inbox.received["payload"]["content"]
+    assert delivery._redact_cron_payload("x", "probe") != "x"
+
+
+def test_a_delivered_pwa_target_counts_as_reached_next_to_a_failed_one(monkeypatch):
+    # Codex review of anthony/v0.23.6: a successful PWA delivery did not count, so a second target
+    # that failed made the run look as if it reached nobody.
+    import cron.scheduler_delivery as delivery
+    seen = []
+    original = delivery._record_delivery_verification
+    def record(job, unverified):
+        seen.append(job.get("_delivery_reached_none"))
+        return original(job, unverified)
+    monkeypatch.setattr(delivery, "_record_delivery_verification", record)
+    with _Inbox() as inbox:
+        _configure(monkeypatch, inbox.url)
+        job = {"id": "job-2", "name": "Twee bestemmingen", "deliver": "pwa,telegram:123", "execution_id": "ex-2"}
+        error = scheduler._deliver_result(job, "Bereikt.")
+    assert inbox.received["payload"]["content"] == "Bereikt."
+    assert error, "the telegram target without a running gateway fails"
+    assert seen == [False], "the PWA was reached, so not 'reached none'"

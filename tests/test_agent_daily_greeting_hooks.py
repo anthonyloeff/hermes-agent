@@ -82,3 +82,43 @@ def test_hook_does_not_touch_delivery_routing(monkeypatch, tmp_path):
     source.platform = MagicMock(value="telegram")
     base._daily_greeting_final(source, "Tekst")
     assert not source.platform.method_calls
+
+
+def test_final_greeting_reads_the_routed_profile_but_sends_in_the_launch_scope(monkeypatch):
+    """Codex review of anthony/v0.23.6: under multiplexing the greeting read the launch profile's
+    config and day claim. It must run inside the routed delivery scope; the send stays outside."""
+    import asyncio
+    import contextlib
+
+    state = {"inside": False}
+    seen = {}
+
+    @contextlib.contextmanager
+    def scope(source):
+        seen["scope_source"] = source
+        state["inside"] = True
+        try:
+            yield
+        finally:
+            state["inside"] = False
+
+    def greet(source, text):
+        seen["greet_inside"] = state["inside"]
+        return "Goedemorgen\n\n" + text
+
+    async def send(event, session_key, text, metadata, **_kwargs):
+        seen["send_inside"] = state["inside"]
+        seen["sent"] = text
+        return SimpleNamespace(success=True, message_id=None), None
+
+    monkeypatch.setattr(base, "_daily_greeting_final", greet)
+    monkeypatch.setattr(base, "_reply_anchor_for_event", lambda event: None)
+    adapter = SimpleNamespace(_media_delivery_scope=scope, send_final_ledgered=send)
+    event = SimpleNamespace(source=_source())
+    asyncio.run(base.BasePlatformAdapter._send_final_text(
+        adapter, event, "sk", "Tekst", {}, False, 0, lambda result: None))
+
+    assert seen["scope_source"] is event.source
+    assert seen["greet_inside"] is True
+    assert seen["send_inside"] is False
+    assert seen["sent"] == "Goedemorgen\n\nTekst"
